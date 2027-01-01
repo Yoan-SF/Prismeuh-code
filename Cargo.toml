@@ -1,0 +1,53 @@
+[package]
+name = "prisme"
+version = "0.3.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Un launcher Minecraft natif et rapide"
+
+[features]
+# tests : redirige tous les serveurs vers $PRISME_MIROIR
+miroir = []
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "raw-window-handle-06"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+zip = { version = "5", default-features = false, features = ["deflate"] }
+flate2 = "1"
+fastnbt = "2"
+rayon = "1"
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+dirs = "6"
+open = "5"
+ureq = { version = "3", features = ["json"] }
+sha1 = "0.10"
+trash = "5"
+rusqlite = { version = "0.37", features = ["bundled"] }
+fs4 = "0.13"
+sha2 = "0.10"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+rfd = "0.15"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.60", features = ["Win32_Graphics_Dwm", "Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[target.'cfg(windows)'.build-dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2

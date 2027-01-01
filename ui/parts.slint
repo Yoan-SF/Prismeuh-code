@@ -1,0 +1,225 @@
+export global Theme {
+    in property <color> base: #141a20;
+    in property <color> accent: #f0c890;
+    in property <color> ink: #201810;
+    in property <color> text: #f6f3ee;
+    in property <string> mono: "Consolas";
+    out property <color> dim: root.text.with-alpha(0.72);
+    out property <color> line: root.text.with-alpha(0.14);
+    out property <color> wash: root.text.with-alpha(0.09);
+    out property <string> title: "Prisme Titre";
+    out property <string> body: "Prisme Texte";
+}
+
+export component Label inherits Text {
+    font-family: Theme.body;
+    font-size: 15px;
+    color: Theme.text;
+    overflow: elide;
+    vertical-alignment: center;
+}
+
+export component Btn inherits FocusScope {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> play;
+    in property <bool> small;
+    in property <length> max-label: 260px;
+    in property <bool> busy;
+    callback clicked;
+    height: root.small ? 34px : 50px;
+    width: row.preferred-width;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    key-pressed(e) => {
+        if (root.enabled && (e.text == Key.Return || e.text == " ")) { root.clicked(); return accept; }
+        reject
+    }
+    Rectangle {
+        border-radius: 4px;
+        opacity: root.enabled ? 1 : 0.45;
+        background: root.primary
+            ? (ta.has-hover && root.enabled ? Theme.accent.brighter(12%) : Theme.accent)
+            : (ta.has-hover && root.enabled ? Theme.text.with-alpha(0.24) : Theme.text.with-alpha(0.13));
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+        row := HorizontalLayout {
+            padding-left: root.small ? 14px : 22px;
+            padding-right: root.small ? 14px : 24px;
+            spacing: 11px;
+            if root.play: VerticalLayout {
+                alignment: center;
+                Path {
+                    width: 13px; height: 15px;
+                    viewbox-width: 13; viewbox-height: 15;
+                    fill: root.primary ? Theme.ink : Theme.text;
+                    MoveTo { x: 0; y: 0; } LineTo { x: 13; y: 7.5; } LineTo { x: 0; y: 15; } Close {}
+                }
+            }
+            Label {
+                text: root.text;
+                max-width: root.max-label;
+                font-weight: 640;
+                font-size: root.small ? 14px : 17px;
+                color: root.primary ? Theme.ink : Theme.text;
+            }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Tab inherits FocusScope {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    width: t.preferred-width;
+    height: 50px;
+    horizontal-stretch: 0;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    key-pressed(e) => {
+        if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; }
+        reject
+    }
+    t := Label {
+        height: 100%;
+        text: root.text;
+        font-size: 16px;
+        font-weight: root.active ? 640 : 420;
+        color: root.active || ta.has-hover || root.has-focus ? Theme.text : Theme.dim;
+    }
+    Rectangle {
+        y: parent.height - 10px;
+        height: 3px;
+        width: root.active || root.has-focus ? parent.width : 0px;
+        x: 0;
+        background: Theme.accent;
+        animate width { duration: 180ms; easing: ease-out; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Switch inherits FocusScope {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled;
+    width: 42px;
+    height: 24px;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggled(); }
+    key-pressed(e) => {
+        if (root.enabled && (e.text == Key.Return || e.text == " ")) { root.toggled(); return accept; }
+        reject
+    }
+    Rectangle {
+        border-radius: 4px;
+        opacity: root.enabled ? 1 : 0.4;
+        background: root.on ? Theme.accent : Theme.text.with-alpha(0.2);
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+        animate background { duration: 140ms; }
+        Rectangle {
+            x: root.on ? parent.width - self.width - 4px : 4px;
+            y: 4px;
+            width: 16px; height: 16px;
+            border-radius: 2px;
+            background: root.on ? Theme.ink : Theme.text;
+            animate x { duration: 140ms; easing: ease-out; }
+        }
+    }
+    TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.toggled(); } }
+}
+
+export component Search inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> hint;
+    out property <bool> active: input.has-focus;
+    callback edited(string);
+    callback accepted;
+    public function take(s: string) {
+        input.text += s;
+        input.focus();
+        input.set-selection-offsets(100000, 100000);
+        root.edited(input.text);
+    }
+    height: 38px;
+    border-radius: 4px;
+    background: Theme.base.with-alpha(0.5);
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.text.with-alpha(0.2);
+    clip: true;
+    input := TextInput {
+        x: 14px;
+        width: parent.width - 28px;
+        height: 100%;
+        vertical-alignment: center;
+        single-line: true;
+        font-family: Theme.body;
+        font-size: 15px;
+        color: Theme.text;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.ink;
+        accessible-role: text-input;
+        accessible-label: root.hint;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+    }
+    if input.text == "": Label {
+        x: 14px; height: 100%;
+        text: root.hint;
+        color: Theme.dim;
+    }
+}
+
+export component Slide inherits FocusScope {
+    in-out property <float> value;
+    in property <float> lo;
+    in property <float> hi;
+    in property <string> label;
+    callback released;
+    property <float> t: (root.value - root.lo) / max(1, root.hi - root.lo);
+    height: 34px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-value-minimum: root.lo;
+    accessible-value-maximum: root.hi;
+    accessible-value-step: 1;
+    key-pressed(e) => {
+        if (e.text == Key.LeftArrow) { root.value = max(root.lo, root.value - 1); root.released(); return accept; }
+        if (e.text == Key.RightArrow) { root.value = min(root.hi, root.value + 1); root.released(); return accept; }
+        reject
+    }
+    Rectangle { height: 8px; border-radius: 2px; background: Theme.text.with-alpha(0.18); }
+    Rectangle { x: 0; width: parent.width * clamp(root.t, 0, 1); height: 8px; border-radius: 2px; background: Theme.accent; }
+    Rectangle {
+        x: (parent.width - self.width) * clamp(root.t, 0, 1);
+        width: 20px; height: 26px; border-radius: 4px;
+        background: Theme.text;
+        border-width: root.has-focus ? 3px : 0px;
+        border-color: Theme.accent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        property <length> px: self.mouse-x;
+        changed px => { if (self.pressed) { self.set(); } }
+        function set() { root.value = round(root.lo + clamp(self.mouse-x / self.width, 0, 1) * (root.hi - root.lo)); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { self.set(); }
+            if (e.kind == PointerEventKind.up) { root.released(); }
+        }
+    }
+}

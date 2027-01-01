@@ -1,0 +1,975 @@
+import { ListView, Palette } from "std-widgets.slint";
+import { Theme, Label, Btn, Tab, Switch, Search, Slide } from "parts.slint";
+import "fonts/PrismeTitre-ExtraBold.ttf";
+import "fonts/PrismeTexte-Regular.ttf";
+import "fonts/PrismeTexte-SemiBold.ttf";
+
+export { Theme }
+
+export struct Tile { id: string, name: string, art: image, icon: image, has-icon: bool, running: bool }
+export struct Current {
+    id: string, name: string, meta: string, played: string,
+    world: string, world-folder: string,
+    /// 0 arrêté, 1 en lancement, 2 en jeu
+    state: int,
+    status: string,
+}
+export struct ModRow { index: int, name: string, version: string, about: string, enabled: bool, icon: image, has-icon: bool, update: bool }
+export struct FoundRow { index: int, name: string, detail: string, picked: bool }
+export struct BlockedRow { index: int, name: string, done: bool }
+export struct WorldRow { index: int, name: string, detail: string, icon: image, has-icon: bool }
+export struct Shot { index: int, art: image, ready: bool, chosen: bool }
+export struct ShotRow { a: Shot, b: Shot, c: Shot, n: int }
+export struct HitRow { index: int, title: string, about: string, downloads: string, icon: image, has-icon: bool, done: bool }
+export struct LogRow { text: string, level: int }
+
+component Backdrop {
+    in property <image> sharp;
+    in property <image> blur;
+    in property <bool> shown;
+    in property <float> t;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 420ms; easing: ease-in-out; }
+    Image { width: 100%; height: 100%; source: root.sharp; image-fit: cover; }
+    Image { width: 100%; height: 100%; source: root.blur; image-fit: cover; opacity: root.t; visible: root.t > 0; }
+}
+
+component ShelfTile inherits Rectangle {
+    in property <Tile> tile;
+    in property <bool> selected;
+    callback picked;
+    callback played;
+    callback wheel(length);
+    width: root.selected ? 300px : 132px;
+    animate width { duration: 260ms; easing: ease-out; }
+    border-radius: 4px;
+    clip: true;
+    background: Theme.base;
+    accessible-role: list-item;
+    accessible-label: root.tile.name;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.picked(); }
+    // L'image garde la taille de la tuile ouverte : la fenêtre s'ouvre, le paysage ne bouge pas.
+    Image {
+        x: (parent.width - self.width) / 2;
+        width: 336px; height: 100%;
+        source: root.tile.art;
+        image-fit: cover;
+        opacity: root.selected || ta.has-hover ? 1 : 0.78;
+        animate opacity { duration: 160ms; }
+    }
+    Rectangle {
+        y: parent.height - self.height;
+        height: 108px;
+        background: @linear-gradient(180deg, Theme.base.with-alpha(0) 0%, Theme.base.with-alpha(0.92) 88%);
+    }
+    if root.tile.has-icon: Image {
+        x: 12px; y: 12px; width: 34px; height: 34px;
+        source: root.tile.icon;
+        image-fit: contain;
+    }
+    Text {
+        x: 12px;
+        width: (root.selected ? 300px : 132px) - 24px;
+        // trois lignes au plus, coupées à la fin et pas au début
+        height: min(self.preferred-height, 54px);
+        y: parent.height - self.height - 11px;
+        text: root.tile.name;
+        font-family: Theme.body;
+        font-weight: 640;
+        font-size: 14.5px;
+        color: Theme.text;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if root.tile.running: Rectangle {
+        x: parent.width - self.width - 10px; y: 10px;
+        width: l.preferred-width + 16px; height: 24px; border-radius: 4px;
+        background: Theme.accent;
+        l := Label { text: "En jeu"; font-size: 13px; font-weight: 640; color: Theme.ink; }
+    }
+    Rectangle {
+        border-width: root.selected ? 3px : 0px;
+        border-color: Theme.accent;
+        border-radius: 4px;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+        double-clicked => { root.played(); }
+        scroll-event(e) => {
+            root.wheel(abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y);
+            accept
+        }
+    }
+}
+
+component ShotTile inherits Rectangle {
+    in property <Shot> shot;
+    in property <bool> present;
+    callback opened;
+    callback chosen;
+    visible: root.present;
+    border-radius: 4px;
+    clip: true;
+    background: Theme.wash;
+    if root.shot.ready: Image { width: 100%; height: 100%; source: root.shot.art; image-fit: cover; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.opened(); } }
+    if root.present && (ta.has-hover || b.has-hover || root.shot.chosen): Rectangle {
+        x: parent.width - self.width - 10px;
+        y: parent.height - self.height - 10px;
+        width: lb.preferred-width + 24px; height: 32px; border-radius: 4px;
+        background: root.shot.chosen ? Theme.accent : Theme.base.with-alpha(0.85);
+        lb := Label { text: root.shot.chosen ? "Fond actuel" : "Mettre en fond"; font-size: 14px; font-weight: 640; color: root.shot.chosen ? Theme.ink : Theme.text; }
+    }
+    b := TouchArea {
+        x: parent.width - self.width - 10px;
+        y: parent.height - self.height - 10px;
+        width: 130px; height: 32px;
+        mouse-cursor: pointer;
+        clicked => { root.chosen(); }
+    }
+}
+
+component Choice inherits FocusScope {
+    in property <string> text;
+    in property <bool> chosen;
+    callback clicked;
+    height: 36px;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    key-pressed(e) => {
+        if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; }
+        reject
+    }
+    Rectangle {
+        border-radius: 4px;
+        background: root.chosen ? Theme.accent : ta.has-hover ? Theme.wash : transparent;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+        Label { x: 14px; width: parent.width - 28px; height: 100%; text: root.text; font-size: 16px; font-weight: root.chosen ? 640 : 420; color: root.chosen ? Theme.ink : Theme.text; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Hits inherits Rectangle {
+    in property <[HitRow]> rows;
+    in property <bool> searching;
+    in property <string> action;
+    in property <string> done;
+    in property <bool> enabled;
+    callback picked(int);
+    if root.rows.length == 0: Label { y: 0; height: 30px; text: root.searching ? "Recherche" : "Aucun résultat"; color: Theme.dim; }
+    if root.rows.length > 0: ListView {
+        for h in root.rows: Rectangle {
+            height: 76px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                padding-right: 20px;
+                spacing: 16px;
+                VerticalLayout { alignment: center; Rectangle {
+                    width: 52px; height: 52px; border-radius: 4px; clip: true;
+                    background: h.has-icon ? transparent : Theme.wash;
+                    if h.has-icon: Image { width: 100%; height: 100%; source: h.icon; image-fit: contain; }
+                } }
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                    HorizontalLayout { spacing: 10px; alignment: start;
+                        Label { text: h.title; font-size: 17px; font-weight: 640; }
+                        Label { text: h.downloads; font-size: 14px; color: Theme.dim; }
+                    }
+                    Label { text: h.about; font-size: 14px; color: Theme.dim; horizontal-stretch: 1; min-width: 0; }
+                }
+                VerticalLayout { alignment: center; Btn { small: true; primary: !h.done; text: h.done ? root.done : root.action; enabled: root.enabled && !h.done; clicked => { root.picked(h.index); } } }
+            }
+        }
+    }
+}
+
+component CurseKey inherits VerticalLayout {
+    callback save(string);
+    callback ask;
+    alignment: start;
+    spacing: 12px;
+    Text { text: "CurseForge demande une clé"; font-family: Theme.title; font-weight: 800; font-size: 30px; color: Theme.text; }
+    Label { text: "La demande se fait une seule fois. Colle la clé ici, elle reste chiffrée sur ton PC."; color: Theme.dim; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: start; spacing: 12px;
+        k := Search { width: 340px; hint: "Clé CurseForge"; accepted => { root.save(k.text); } }
+        Btn { small: true; primary: true; height: 38px; text: "Enregistrer"; enabled: k.text != ""; clicked => { root.save(k.text); } }
+        Btn { small: true; height: 38px; text: "Demander une clé"; clicked => { root.ask(); } }
+    }
+}
+
+component Empty inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    alignment: start;
+    padding-top: 40px;
+    spacing: 8px;
+    Text { text: root.title; font-family: Theme.title; font-weight: 800; font-size: 30px; color: Theme.text; }
+    Label { text: root.text; color: Theme.dim; wrap: word-wrap; }
+}
+
+export component App inherits Window {
+    title: "Prismeuh";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 960px;
+    min-height: 640px;
+    background: Theme.base;
+    default-font-family: Theme.body;
+
+    in property <bool> loaded;
+    in property <[string]> groups;
+    in-out property <int> group: 0;
+    in property <[Tile]> tiles;
+    in property <int> selected: -1;
+    in property <Current> current;
+    in property <image> sharp-a;
+    in property <image> sharp-b;
+    in property <image> blur-a;
+    in property <image> blur-b;
+    in property <bool> front-b;
+
+    in-out property <int> tab: -1; // -1 accueil, 0 mods, 1 mondes, 2 captures, 3 journal, 4 réglages, 10 nouvelle instance, 11 compte
+    out property <bool> panel: root.tab >= 10;
+    in property <bool> loading-tab;
+    in property <[ModRow]> mods;
+    in property <string> mods-count;
+    in property <[WorldRow]> worlds;
+    in property <[ShotRow]> shots;
+    in property <[LogRow]> log;
+    in-out property <bool> log-errors;
+    in property <bool> quick-play;
+    in-out property <float> ram;
+    in property <float> ram-max: 16;
+    in-out property <bool> ram-own;
+    in property <string> ram-global;
+    in property <string> folder;
+
+    // tâche en cours (téléchargement, installation)
+    in property <string> job;
+    // nouvelle instance
+    in-out property <int> create-mode: 0; // 0 vide, 1 modpack
+    in-out property <string> new-name;
+    in-out property <int> new-loader: 1;
+    in-out property <string> new-mc;
+    in property <[string]> versions;
+    in property <string> versions-error;
+    in property <[HitRow]> hits;
+    in property <bool> searching;
+    in-out property <bool> adding;
+    in property <bool> has-loader;
+    in-out property <int> kind: 0; // 0 mods, 1 textures, 2 shaders
+    in-out property <int> source: 0; // 0 Modrinth, 1 CurseForge
+    in property <bool> has-key;
+    in property <int> updates;
+    in property <[BlockedRow]> blocked;
+    // migration
+    in property <[FoundRow]> found;
+    in property <bool> detecting;
+    in property <int> found-count;
+    in property <string> found-size;
+    // réglages
+    in-out property <bool> editing; // change la version d'une instance existante
+    in property <string> current-group;
+    in property <string> jvm;
+    in property <bool> ours;
+    // compte
+    in property <string> player;
+    in-out property <string> client-id;
+    in property <string> login-code;
+    in property <string> prism-dir;
+
+    in property <string> toast;
+    in property <string> toast-action;
+
+    callback search(string);
+    callback pick-group(int);
+    callback select(int);
+    callback play;
+    callback play-world(string);
+    callback stop;
+    callback open-tab(int);
+    callback filter-mods(string);
+    callback toggle-mod(int);
+    callback open-world(int);
+    callback play-world-row(int);
+    callback open-shot(int);
+    callback choose-shot(int);
+    callback filter-log;
+    callback open-log;
+    callback open-folder;
+    callback open-mods;
+    callback cancel-job;
+    callback filter-versions(string);
+    callback create;
+    callback find(string);
+    callback save-curse-key(string);
+    callback ask-curse-key;
+    callback check-updates;
+    callback apply-updates;
+    callback remove-mod(int);
+    callback skip-blocked;
+    callback open-blocked(int);
+    callback pick-found(int);
+    callback choose-found;
+    callback migrate;
+    callback duplicate;
+    callback export;
+    callback change-version;
+    callback edit-version;
+    callback set-group(string);
+    callback set-jvm-args(string);
+    callback backup-world(int);
+    callback delete-world(int);
+    callback install-pack(int);
+    callback import-pack;
+    callback add-mod(int);
+    callback rename(string);
+    callback delete;
+    callback login;
+    callback logout;
+    callback open-code;
+    callback help-id;
+    callback save-ram;
+    callback refresh;
+    callback choose-dir;
+    callback toast-clicked;
+    callback toast-closed;
+
+    public function log-to-end() { loglist.content-y = min(0px, loglist.visible-height - loglist.content-height); }
+    init => { Palette.color-scheme = ColorScheme.dark; keys.focus(); }
+
+    property <bool> detail: root.tab >= 0;
+    property <float> t: root.detail ? 1 : 0;
+    animate t { duration: 300ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    property <bool> stopping;
+    property <bool> deleting;
+    public function show-tab(i: int) { root.adding = false; root.editing = false; root.deleting = false; root.tab = i; root.open-tab(i); }
+    property <length> m: 48px;
+    function mix(a: length, b: length) -> length { return a + (b - a) * root.t; }
+
+    function close-tab() { root.tab = -1; keys.focus(); }
+    function move(d: int) {
+        if (root.tiles.length > 0) { root.select(clamp(root.selected + d, 0, root.tiles.length - 1)); }
+    }
+    changed selected => { shelf.reveal(); root.stopping = false; root.deleting = false; }
+
+    Backdrop { width: 100%; height: 100%; sharp: root.sharp-a; blur: root.blur-a; shown: !root.front-b; t: root.t; }
+    Backdrop { width: 100%; height: 100%; sharp: root.sharp-b; blur: root.blur-b; shown: root.front-b; t: root.t; }
+    // Voiles : lisibilité du titre en bas à gauche, de la barre en haut.
+    Rectangle { background: @linear-gradient(180deg, Theme.base.with-alpha(0.62) 0%, Theme.base.with-alpha(0) 20%, Theme.base.with-alpha(0) 34%, Theme.base.with-alpha(0.72) 68%, Theme.base 100%); }
+    Rectangle { background: @linear-gradient(90deg, Theme.base.with-alpha(0.66) 0%, Theme.base.with-alpha(0) 58%); }
+    Rectangle { background: Theme.base.with-alpha(0.74); opacity: root.t; visible: root.t > 0; }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (find.text != "") { find.text = ""; root.search(""); }
+                root.close-tab();
+                return accept;
+            }
+            if (e.text == Key.F5) { root.refresh(); return accept; }
+            if (root.detail || e.modifiers.control || e.modifiers.alt || e.modifiers.meta) { return reject; }
+            if (e.text == Key.LeftArrow) { root.move(-1); return accept; }
+            if (e.text == Key.RightArrow) { root.move(1); return accept; }
+            if (e.text == Key.Home) { root.move(-100000); return accept; }
+            if (e.text == Key.End) { root.move(100000); return accept; }
+            if (e.text == Key.Return) { root.play(); return accept; }
+            if (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.Backspace
+                || e.text == Key.Delete || e.text == Key.Shift || e.text == Key.Control || e.text == Key.Alt || e.text == Key.AltGr
+                || e.text == Key.Meta || e.text == Key.CapsLock || e.text == Key.PageUp || e.text == Key.PageDown || e.text == Key.Insert
+                || e.text == Key.F1 || e.text == Key.F2 || e.text == Key.F3 || e.text == Key.F4 || e.text == Key.F6 || e.text == Key.F7
+                || e.text == Key.F8 || e.text == Key.F9 || e.text == Key.F10 || e.text == Key.F11 || e.text == Key.F12 || e.text == " ") {
+                return reject;
+            }
+            find.take(e.text);
+            accept
+        }
+
+        // ------------------------------------------------ barre du haut
+        HorizontalLayout {
+            x: root.m; y: 20px;
+            width: parent.width - 2 * root.m;
+            height: 38px;
+            spacing: 28px;
+            Text { text: "Prismeuh"; font-family: Theme.title; font-weight: 800; font-size: 25px; color: Theme.text; vertical-alignment: center; }
+            Flickable {
+                horizontal-stretch: 1;
+                content-width: max(self.width, gl.preferred-width);
+                interactive: gl.preferred-width > self.width;
+                visible: root.groups.length > 1 && !root.detail;
+                gl := HorizontalLayout {
+                    alignment: start;
+                    spacing: 22px;
+                    for g[i] in root.groups: Tab {
+                        height: 38px;
+                        text: g;
+                        active: root.group == i;
+                        clicked => { root.pick-group(i); }
+                    }
+                }
+            }
+            find := Search {
+                width: 230px;
+                horizontal-stretch: 0;
+                visible: !root.detail;
+                hint: "Chercher une instance";
+                edited(s) => { root.search(s); }
+                accepted => { keys.focus(); root.play(); }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Btn { small: true; height: 38px; text: "Migrer"; clicked => { root.show-tab(12); } }
+                Btn { small: true; height: 38px; text: "Nouvelle instance"; clicked => { root.show-tab(10); } }
+                Btn { small: true; height: 38px; text: root.player != "" ? root.player : "Compte"; max-label: 120px; clicked => { root.show-tab(11); } }
+            }
+        }
+        // ------------------------------------------------ titre + actions
+        hero := Rectangle {
+            visible: !root.panel && root.current.id != "" && (root.tiles.length > 0 || root.detail);
+            property <length> size: root.current.name.character-count > 34 ? 48px : root.current.name.character-count > 20 ? 66px : 92px;
+            property <length> shelf-y: parent.height - 36px - shelf.height;
+            property <length> row-y: self.shelf-y - 30px - 50px;
+            width: 100%; height: 100%;
+            name := Text {
+                x: root.m;
+                y: root.mix(hero.row-y - 58px - hero.size * 1.12, 74px);
+                width: parent.width - 2 * root.m;
+                text: root.current.name;
+                font-family: Theme.title;
+                font-weight: 800;
+                font-size: root.mix(hero.size, 40px);
+                letter-spacing: -0.5px;
+                color: Theme.text;
+                overflow: elide;
+                accessible-role: text;
+            }
+            Label {
+                x: root.m;
+                y: hero.row-y - 52px;
+                width: parent.width - 2 * root.m;
+                height: 24px;
+                font-size: 17px;
+                text: root.current.meta + (root.current.played != "" ? "    " + root.current.played : "");
+                opacity: 1 - root.t;
+                visible: root.t < 1;
+            }
+            HorizontalLayout {
+                x: root.m;
+                y: root.mix(hero.row-y, 128px);
+                height: 50px;
+                spacing: 12px;
+                if root.current.state == 0: Btn { primary: true; play: true; text: "Jouer"; clicked => { root.play(); } }
+                if root.current.state == 1: Btn { primary: true; enabled: false; max-label: 420px; text: root.current.status; }
+                if root.current.state == 1: Btn { text: "Annuler"; clicked => { root.cancel-job(); } }
+                if root.current.state == 2: Btn {
+                    primary: true;
+                    text: root.stopping ? "Arrêter sans sauvegarder ?" : "Arrêter le jeu";
+                    clicked => { if (root.stopping) { root.stopping = false; root.stop(); } else { root.stopping = true; } }
+                }
+                if root.current.state == 2 && root.stopping: Btn { text: "Annuler"; clicked => { root.stopping = false; } }
+                if root.current.state == 0 && root.quick-play && root.current.world != "" && !root.detail: Btn {
+                    text: "Reprendre " + root.current.world;
+                    clicked => { root.play-world(root.current.world-folder); }
+                }
+                Rectangle { width: 14px; }
+                HorizontalLayout {
+                    spacing: 24px;
+                    for label[i] in ["Mods", "Mondes", "Captures", "Journal", "Réglages"]: Tab {
+                        text: label;
+                        active: root.tab == i;
+                        clicked => {
+                            if (root.tab == i) { root.close-tab(); } else { root.show-tab(i); }
+                        }
+                    }
+                }
+            }
+        }
+        if root.panel: Text {
+            x: root.m; y: 74px;
+            text: root.tab == 12 ? "Migrer mes instances" : root.tab == 11 ? "Compte" : root.editing ? "Changer de version" : "Nouvelle instance";
+            font-family: Theme.title; font-weight: 800; font-size: 40px; color: Theme.text;
+        }
+        if root.detail: Btn {
+            small: true;
+            x: parent.width - root.m - self.width;
+            y: root.panel ? 82px : 136px;
+            text: "Fermer";
+            clicked => { root.close-tab(); }
+        }
+
+        // ------------------------------------------------ étagère
+        shelf := Flickable {
+            property <length> gap: 10px;
+            function limit(x: length) -> length { return clamp(x, min(0px, self.width - self.content-width), 0px); }
+            public function reveal() {
+                self.content-x = limit(self.width / 2 - 150px - root.m - max(0, root.selected) * (132px + self.gap));
+            }
+            x: 0; width: parent.width;
+            height: clamp(parent.height * 0.25, 160px, 208px);
+            y: parent.height - 36px - self.height + root.t * (self.height + 60px);
+            visible: root.t < 1;
+            // largeur finale (une seule tuile ouverte), pour ne pas dépendre de l'animation
+            content-width: max(self.width, 2 * root.m + root.tiles.length * (132px + self.gap) + 168px);
+            content-height: self.height;
+            animate content-x { duration: 260ms; easing: ease-out; }
+            HorizontalLayout {
+                x: 0;
+                padding-left: root.m;
+                alignment: start;
+                spacing: shelf.gap;
+                for tile[i] in root.tiles: ShelfTile {
+                    tile: tile;
+                    selected: root.selected == i;
+                    picked => { root.select(i); keys.focus(); }
+                    played => { root.select(i); root.play(); }
+                    wheel(d) => { shelf.content-x = shelf.limit(shelf.content-x + d * 2); }
+                }
+            }
+        }
+        if root.loaded && root.tiles.length == 0 && !root.detail: Empty {
+            x: root.m; y: parent.height * 0.45;
+            width: parent.width - 2 * root.m;
+            title: find.text != "" ? "Aucune instance ne correspond" : "Pas encore d'instance";
+            text: find.text != "" ? "Échap efface la recherche." : "Crée une instance vide ou installe un modpack.";
+        }
+        if root.loaded && root.tiles.length == 0 && find.text == "" && !root.detail: Btn {
+            x: root.m; y: parent.height * 0.45 + 130px;
+            primary: true;
+            text: "Nouvelle instance";
+            clicked => { root.show-tab(10); }
+        }
+
+        // ------------------------------------------------ contenu des onglets
+        sheet := Rectangle {
+            x: root.m;
+            property <length> top: root.panel ? 146px : 204px;
+            y: self.top + (1 - root.t) * 60px;
+            width: parent.width - 2 * root.m;
+            height: parent.height - self.top;
+            opacity: root.t;
+            visible: root.detail;
+
+            // ajouter du contenu
+            if root.tab == 0 && root.adding: VerticalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 22px;
+                    alignment: start;
+                    cq := Search { width: 280px; hint: root.source == 0 ? "Chercher sur Modrinth" : "Chercher sur CurseForge"; edited(s) => { root.find(s); } init => { root.find(""); } }
+                    Tab { height: 38px; text: "Modrinth"; active: root.source == 0; clicked => { root.source = 0; root.find(cq.text); } }
+                    Tab { height: 38px; text: "CurseForge"; active: root.source == 1; clicked => { root.source = 1; root.find(cq.text); } }
+                    Btn { small: true; height: 38px; text: "Revenir"; clicked => { root.adding = false; root.open-tab(0); } }
+                }
+                if root.source == 1 && !root.has-key: CurseKey { vertical-stretch: 1; save(k) => { root.save-curse-key(k); } ask => { root.ask-curse-key(); } }
+                if root.source == 0 || root.has-key: Hits { vertical-stretch: 1; rows: root.hits; searching: root.searching; action: "Ajouter"; done: "Ajouté"; enabled: root.job == ""; picked(i) => { root.add-mod(i); } }
+            }
+
+            // migration
+            if root.tab == 12: VerticalLayout {
+                spacing: 14px;
+                Label { wrap: word-wrap; color: Theme.dim; text: "Prismeuh copie mondes, mods, réglages et captures. Tes instances d'origine ne sont ni modifiées ni supprimées."; }
+                HorizontalLayout {
+                    alignment: start; spacing: 12px;
+                    Btn { primary: true; small: true; height: 42px; max-label: 400px; enabled: root.found-count > 0 && root.job == ""; text: root.found-count == 0 ? "Rien à migrer" : "Migrer " + root.found-count + (root.found-count > 1 ? " instances" : " instance") + " (" + root.found-size + ")"; clicked => { root.migrate(); } }
+                    Btn { small: true; height: 42px; text: "Chercher dans un autre dossier"; enabled: root.job == ""; clicked => { root.choose-found(); } }
+                }
+                if root.found.length == 0: Empty {
+                    vertical-stretch: 1;
+                    title: root.detecting ? "Recherche" : "Aucune instance trouvée";
+                    text: root.detecting ? "Je regarde dans Prism, CurseForge et Modrinth." : "Tout est déjà migré, ou tes instances sont sur un autre disque. Dans ce cas, indique leur dossier.";
+                }
+                if root.found.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for f in root.found: Rectangle {
+                        height: 64px;
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                        HorizontalLayout {
+                            padding-right: 20px; spacing: 18px;
+                            VerticalLayout { alignment: center; Switch { on: f.picked; label: f.name; enabled: root.job == ""; toggled => { root.pick-found(f.index); } } }
+                            VerticalLayout {
+                                alignment: center; spacing: 1px; horizontal-stretch: 1;
+                                Label { text: f.name; font-size: 17px; font-weight: 640; min-width: 0; }
+                                Label { text: f.detail; font-size: 14px; color: Theme.dim; min-width: 0; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // nouvelle instance
+            if root.tab == 10: VerticalLayout {
+                spacing: 16px;
+                if !root.editing: HorizontalLayout {
+                    spacing: 24px;
+                    alignment: start;
+                    Tab { height: 40px; text: "Partir de zéro"; active: root.create-mode == 0; clicked => { root.create-mode = 0; } }
+                    Tab { height: 40px; text: "Modpacks"; active: root.create-mode == 1; clicked => { root.create-mode = 1; } }
+                    Btn { small: true; height: 38px; text: "Ouvrir un fichier"; clicked => { root.import-pack(); } }
+                }
+                if root.create-mode == 0 || root.editing: HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 56px;
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 12px;
+                        width: 380px;
+                        horizontal-stretch: 0;
+                        if root.editing: Label { wrap: word-wrap; color: Theme.dim; text: "Les mods déjà installés peuvent ne plus marcher. Duplique l'instance avant si tu tiens à tes mondes."; }
+                        if !root.editing: Label { text: "Nom"; font-weight: 640; }
+                        if !root.editing: Search { text <=> root.new-name; hint: root.new-mc != "" ? "Minecraft " + root.new-mc : "Mon instance"; accepted => { root.create(); } }
+                        Rectangle { height: 8px; }
+                        Label { text: "Mods"; font-weight: 640; }
+                        for l[i] in ["Sans mods", "NeoForge", "Fabric", "Forge", "Quilt"]: Choice { text: l; chosen: root.new-loader == i; clicked => { root.new-loader = i; } }
+                        Rectangle { height: 8px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            Btn { primary: true; text: root.new-mc == "" ? "Choisis une version" : (root.editing ? "Passer en " : "Créer en ") + root.new-mc; enabled: root.new-mc != "" && root.job == ""; clicked => { if (root.editing) { root.change-version(); } else { root.create(); } } }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 12px;
+                        horizontal-stretch: 1;
+                        Label { text: "Version de Minecraft"; font-weight: 640; }
+                        HorizontalLayout { alignment: start; Search { width: 260px; hint: "Chercher une version"; edited(s) => { root.filter-versions(s); } } }
+                        if root.versions.length == 0: Label { text: root.versions-error != "" ? root.versions-error : "Lecture de la liste"; color: Theme.dim; vertical-alignment: TextVerticalAlignment.top; wrap: word-wrap; vertical-stretch: 1; }
+                        if root.versions.length > 0: ListView {
+                            vertical-stretch: 1;
+                            for v in root.versions: Choice { height: 40px; text: v; chosen: root.new-mc == v; clicked => { root.new-mc = v; } }
+                        }
+                    }
+                }
+                if root.create-mode == 1 && !root.editing: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        alignment: start; spacing: 22px;
+                        pq := Search { width: 320px; hint: "Chercher un modpack"; edited(s) => { root.find(s); } init => { root.find(""); } }
+                        Tab { height: 38px; text: "Modrinth"; active: root.source == 0; clicked => { root.source = 0; root.find(pq.text); } }
+                    Tab { height: 38px; text: "CurseForge"; active: root.source == 1; clicked => { root.source = 1; root.find(pq.text); } }
+                    }
+                    if root.source == 1 && !root.has-key: CurseKey { vertical-stretch: 1; save(k) => { root.save-curse-key(k); } ask => { root.ask-curse-key(); } }
+                    if root.source == 0 || root.has-key: Hits { vertical-stretch: 1; rows: root.hits; searching: root.searching; action: "Installer"; done: "Installé"; enabled: root.job == ""; picked(i) => { root.install-pack(i); } }
+                }
+            }
+
+            // compte
+            if root.tab == 11: Flickable {
+                content-height: max(self.height, acc.preferred-height + 30px);
+                acc := VerticalLayout {
+                    alignment: start;
+                    spacing: 16px;
+                    width: min(parent.width, 720px);
+                    x: 0;
+                    if root.player != "": VerticalLayout {
+                        spacing: 14px;
+                        Text { text: root.player; font-family: Theme.title; font-weight: 800; font-size: 30px; color: Theme.text; }
+                        Label { wrap: word-wrap; text: "Connecté. Jouer lance directement Minecraft."; color: Theme.dim; }
+                        HorizontalLayout { alignment: start; Btn { small: true; text: "Se déconnecter"; clicked => { root.logout(); } } }
+                    }
+                    if root.player == "" && root.login-code != "": VerticalLayout {
+                        spacing: 14px;
+                        Label { wrap: word-wrap; font-size: 17px; text: "Tape ce code sur la page Microsoft qui vient de s'ouvrir, puis connecte-toi :"; }
+                        Text { text: root.login-code; font-family: Theme.title; font-weight: 800; font-size: 72px; color: Theme.accent; }
+                        HorizontalLayout { alignment: start; spacing: 12px; Btn { small: true; text: "Rouvrir la page"; clicked => { root.open-code(); } } Btn { small: true; text: "Annuler"; clicked => { root.cancel-job(); } } }
+                    }
+                    if root.player == "" && root.login-code == "": VerticalLayout {
+                        spacing: 14px;
+                        Text { text: "Pour l'instant : via le launcher officiel"; font-family: Theme.title; font-weight: 800; font-size: 30px; color: Theme.text; }
+                        Label { wrap: word-wrap; text: "Prismeuh installe tout, ouvre le launcher Minecraft avec la bonne instance déjà choisie, et tu cliques sur Jouer. Ton compte reste dans le launcher officiel."; color: Theme.dim; }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        Text { text: "Connexion directe"; font-family: Theme.title; font-weight: 800; font-size: 30px; color: Theme.text; }
+                        Label { wrap: word-wrap; text: "Pour se passer du launcher officiel, Mojang doit valider l'identifiant de l'application. Une fois validé, colle-le ici."; color: Theme.dim; }
+                        HorizontalLayout {
+                            alignment: start; spacing: 12px;
+                            Search { width: 380px; text <=> root.client-id; hint: "Identifiant d'application (client)"; accepted => { root.login(); } }
+                            Btn { small: true; primary: true; height: 38px; text: "Se connecter"; enabled: root.client-id != "" && root.job == ""; clicked => { root.login(); } }
+                            Btn { small: true; height: 38px; text: "Demander la validation"; clicked => { root.help-id(); } }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    if root.has-key: HorizontalLayout { spacing: 14px; alignment: start; Label { text: "Clé CurseForge enregistrée sur ce PC."; color: Theme.dim; } Btn { small: true; text: "Retirer la clé"; clicked => { root.save-curse-key(""); } } }
+                    if !root.has-key: CurseKey { save(k) => { root.save-curse-key(k); } ask => { root.ask-curse-key(); } }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    Label { text: root.prism-dir; color: Theme.dim; wrap: word-wrap; }
+                    HorizontalLayout { alignment: start; Btn { small: true; text: "Choisir un autre dossier Prism"; clicked => { root.choose-dir(); } } }
+                }
+            }
+
+            // mods
+            if root.tab == 0 && !root.adding: VerticalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 22px;
+                    alignment: start;
+                    for k[i] in ["Mods", "Textures", "Shaders"]: Tab { height: 38px; text: k; active: root.kind == i; clicked => { root.kind = i; root.open-tab(0); } }
+                    Search { width: 220px; hint: "Filtrer"; edited(s) => { root.filter-mods(s); } }
+                    Label { text: root.mods-count; color: Theme.dim; }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    if root.has-loader || root.kind > 0: Btn { small: true; primary: true; height: 36px; text: "Ajouter"; clicked => { root.adding = true; } }
+                    if root.mods.length > 0 && root.updates == 0: Btn { small: true; height: 36px; text: "Chercher les mises à jour"; enabled: root.job == ""; clicked => { root.check-updates(); } }
+                    if root.updates > 0: Btn { small: true; primary: true; height: 36px; text: "Mettre à jour (" + root.updates + ")"; enabled: root.job == ""; clicked => { root.apply-updates(); } }
+                    Btn { small: true; height: 36px; text: "Ouvrir le dossier"; clicked => { root.open-mods(); } }
+                }
+                if root.mods.length == 0 && !root.loading-tab: Empty {
+                    vertical-stretch: 1;
+                    title: root.kind == 0 ? "Aucun mod ici" : root.kind == 1 ? "Aucun pack de textures" : "Aucun shader";
+                    text: root.kind == 0 && !root.has-loader ? "Cette instance n'a pas de loader. Ajoute-en un dans Réglages, Changer de version." : "Clique sur Ajouter pour chercher sur Modrinth et CurseForge.";
+                }
+                if root.mods.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for mod in root.mods: Rectangle {
+                        height: 60px;
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                        HorizontalLayout {
+                            padding-right: 20px;
+                            spacing: 16px;
+                            opacity: mod.enabled ? 1 : 0.5;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 36px; height: 36px; border-radius: 4px; clip: true;
+                                    background: mod.has-icon ? transparent : Theme.wash;
+                                    if mod.has-icon: Image { width: 100%; height: 100%; source: mod.icon; image-fit: contain; }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 1px;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Label { text: mod.name; font-size: 16px; font-weight: 640; }
+                                    Label { text: mod.version; font-size: 14px; color: Theme.dim; }
+                                    if mod.update: Label { text: "Mise à jour dispo"; font-size: 14px; font-weight: 640; color: Theme.accent; }
+                                }
+                                if mod.about != "": Label { text: mod.about; font-size: 14px; color: Theme.dim; horizontal-stretch: 1; min-width: 0; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Btn { small: true; text: "Retirer"; enabled: root.current.state == 0; clicked => { root.remove-mod(mod.index); } }
+                            }
+                            if root.kind == 0: VerticalLayout {
+                                alignment: center;
+                                Switch { on: mod.enabled; label: mod.name; enabled: root.current.state == 0; toggled => { root.toggle-mod(mod.index); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // mondes
+            if root.tab == 1 && root.worlds.length == 0 && !root.loading-tab: Empty {
+                y: 0;
+                title: "Aucun monde solo";
+                text: "Les mondes créés dans cette instance apparaîtront ici.";
+            }
+            if root.tab == 1: ListView {
+                for w in root.worlds: Rectangle {
+                    height: 92px;
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    HorizontalLayout {
+                        padding-right: 20px;
+                        spacing: 18px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 64px; height: 64px; border-radius: 4px; clip: true; background: Theme.wash;
+                                if w.has-icon: Image { width: 100%; height: 100%; source: w.icon; image-fit: cover; image-rendering: pixelated; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Label { text: w.name; font-family: Theme.title; font-weight: 800; font-size: 24px; min-width: 0; }
+                            Label { text: w.detail; color: Theme.dim; min-width: 0; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Btn { small: true; text: "Sauvegarder"; enabled: root.current.state == 0 && root.job == ""; clicked => { root.backup-world(w.index); } }
+                                Btn { small: true; text: "Dossier"; clicked => { root.open-world(w.index); } }
+                                Btn { small: true; text: "Supprimer"; enabled: root.current.state == 0; clicked => { root.delete-world(w.index); } }
+                                if root.quick-play: Btn { small: true; primary: true; play: true; text: "Jouer"; enabled: root.current.state == 0; clicked => { root.play-world-row(w.index); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // captures
+            if root.tab == 2 && root.shots.length == 0 && !root.loading-tab: Empty {
+                y: 0;
+                title: "Aucune capture";
+                text: "Appuie sur F2 en jeu. La plus récente deviendra le fond de cette instance.";
+            }
+            if root.tab == 2: gallery := ListView {
+                property <length> cell: (self.width - 20px - 2 * 14px) / 3;
+                for r in root.shots: Rectangle {
+                    height: gallery.cell * 9 / 16 + 14px;
+                    ShotTile { x: 0; y: 0; width: gallery.cell; height: parent.height - 14px; shot: r.a; present: true; opened => { root.open-shot(r.a.index); } chosen => { root.choose-shot(r.a.index); } }
+                    ShotTile { x: gallery.cell + 14px; y: 0; width: gallery.cell; height: parent.height - 14px; shot: r.b; present: r.n > 1; opened => { root.open-shot(r.b.index); } chosen => { root.choose-shot(r.b.index); } }
+                    ShotTile { x: 2 * (gallery.cell + 14px); y: 0; width: gallery.cell; height: parent.height - 14px; shot: r.c; present: r.n > 2; opened => { root.open-shot(r.c.index); } chosen => { root.choose-shot(r.c.index); } }
+                }
+            }
+
+            // journal (toujours présent pour pouvoir défiler jusqu'à la fin)
+            VerticalLayout {
+                visible: root.tab == 3;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    VerticalLayout { alignment: center; Switch { on: root.log-errors; label: "Seulement les problèmes"; toggled => { root.log-errors = !root.log-errors; root.filter-log(); } } }
+                    Label { text: "Seulement les problèmes"; }
+                    Rectangle { width: 12px; }
+                    Btn { small: true; text: "Ouvrir le fichier"; clicked => { root.open-log(); } }
+                }
+                loglist := ListView {
+                    vertical-stretch: 1;
+                    for l in root.log: Rectangle {
+                        height: 20px;
+                        Rectangle { visible: l.level > 0; x: 0; width: 3px; background: l.level == 2 ? #ff7a6b : #ffc861; }
+                        Text {
+                            x: 14px; width: parent.width - 34px; height: 100%;
+                            text: l.text;
+                            font-family: Theme.mono;
+                            font-size: 13px;
+                            color: l.level == 2 ? #ffaea4 : l.level == 1 ? #ffdf9e : Theme.dim;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            if root.tab == 3 && root.log.length == 0 && !root.loading-tab: Empty {
+                y: 50px;
+                title: root.log-errors ? "Aucun problème" : "Journal vide";
+                text: root.log-errors ? "Rien d'anormal dans la dernière partie." : "Il se remplira dès le prochain lancement.";
+            }
+
+            // réglages
+            if root.tab == 4: VerticalLayout {
+                alignment: start;
+                spacing: 16px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    nm := Search { horizontal-stretch: 1; hint: "Nom de l'instance"; init => { self.text = root.current.name; } accepted => { root.rename(nm.text); } }
+                    Btn { small: true; height: 38px; text: "Renommer"; enabled: nm.text != "" && nm.text != root.current.name; clicked => { root.rename(nm.text); } }
+                }
+                width: min(parent.width, 620px);
+                x: 0;
+                if root.ours: HorizontalLayout {
+                    spacing: 12px;
+                    gp := Search { horizontal-stretch: 1; hint: "Groupe"; init => { self.text = root.current-group; } accepted => { root.set-group(gp.text); } }
+                    Btn { small: true; height: 38px; text: "Ranger"; enabled: gp.text != root.current-group; clicked => { root.set-group(gp.text); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    jv := Search { horizontal-stretch: 1; hint: "Arguments Java (facultatif)"; init => { self.text = root.jvm; } accepted => { root.set-jvm-args(jv.text); } }
+                    Btn { small: true; height: 38px; text: "Enregistrer"; enabled: jv.text != root.jvm; clicked => { root.set-jvm-args(jv.text); } }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    spacing: 14px;
+                    Text { text: root.ram-own ? root.ram + " Go de RAM" : "RAM par défaut"; font-family: Theme.title; font-weight: 800; font-size: 30px; color: Theme.text; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; Switch { on: root.ram-own; label: "RAM propre à cette instance"; toggled => { root.ram-own = !root.ram-own; root.save-ram(); } } }
+                }
+                Label { text: root.ram-own ? "Réservée à cette instance." : root.ram-global; color: Theme.dim; }
+                if root.ram-own: Slide { value <=> root.ram; lo: 2; hi: root.ram-max; label: "RAM en Go"; released => { root.save-ram(); } }
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Btn { small: true; text: "Changer de version"; enabled: root.current.state == 0; clicked => { root.edit-version(); root.editing = true; root.tab = 10; root.open-tab(10); } }
+                    Btn { small: true; text: "Dupliquer"; enabled: root.job == "" && root.current.state == 0; clicked => { root.duplicate(); } }
+                    Btn { small: true; text: "Exporter en .mrpack"; enabled: root.job == ""; clicked => { root.export(); } }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Btn { small: true; text: "Ouvrir le dossier"; clicked => { root.open-folder(); } }
+                    Btn { small: true; text: root.deleting ? "Mettre mondes et mods à la corbeille ?" : "Supprimer l'instance"; max-label: 340px; enabled: root.current.state == 0;
+                        clicked => { if (root.deleting) { root.deleting = false; root.delete(); } else { root.deleting = true; } } }
+                    if root.deleting: Btn { small: true; text: "Garder"; clicked => { root.deleting = false; } }
+                }
+                Label { text: root.folder; font-size: 14px; color: Theme.dim; }
+            }
+        }
+
+        // ------------------------------------------------ tâche en cours
+        if root.job != "" && (root.panel || root.adding || root.current.state != 1) && root.toast == "" && root.login-code == "": Rectangle {
+            x: parent.width - self.width - root.m - (root.detail ? 96px : 0px);
+            y: root.panel ? 76px : root.detail ? 130px : 74px;
+            width: jl.preferred-width; height: 46px;
+            border-radius: 4px;
+            background: Theme.text;
+            jl := HorizontalLayout {
+                padding-left: 18px; padding-right: 8px; spacing: 14px;
+                Label { text: root.job; color: Theme.base; font-weight: 640; max-width: 420px; }
+                VerticalLayout { alignment: center; Btn { small: true; primary: true; height: 30px; text: "Annuler"; clicked => { root.cancel-job(); } } }
+            }
+        }
+
+        // ------------------------------------------------ fichiers réservés au site de CurseForge
+        if root.blocked.length > 0: Rectangle {
+            background: Theme.base;
+            TouchArea {}
+            VerticalLayout {
+                x: root.m; y: 74px;
+                width: min(parent.width - 2 * root.m, 860px);
+                height: parent.height - 100px;
+                spacing: 14px;
+                Text { text: "À télécharger toi-même"; font-family: Theme.title; font-weight: 800; font-size: 40px; color: Theme.text; }
+                Label { wrap: word-wrap; color: Theme.dim; text: "Leurs auteurs ne les autorisent que sur le site de CurseForge. Ouvre chaque page et télécharge : Prismeuh repère les fichiers dans Téléchargements et les range tout seul."; }
+                ListView {
+                    vertical-stretch: 1;
+                    for b in root.blocked: Rectangle {
+                        height: 54px;
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                        HorizontalLayout {
+                            padding-right: 20px; spacing: 14px;
+                            Label { text: b.name; horizontal-stretch: 1; min-width: 0; color: b.done ? Theme.dim : Theme.text; }
+                            VerticalLayout { alignment: center; Btn { small: true; primary: !b.done; enabled: !b.done; text: b.done ? "Trouvé" : "Ouvrir la page"; clicked => { root.open-blocked(b.index); } } }
+                        }
+                    }
+                }
+                HorizontalLayout { alignment: start; spacing: 12px; Btn { small: true; text: "Continuer sans"; clicked => { root.skip-blocked(); } } Btn { small: true; text: "Annuler"; clicked => { root.cancel-job(); } } }
+            }
+        }
+
+        // ------------------------------------------------ message
+        if root.toast != "": Rectangle {
+            x: parent.width - self.width - root.m;
+            y: 74px;
+            width: min(tl.preferred-width, parent.width - 80px);
+            height: 56px;
+            border-radius: 4px;
+            background: Theme.text;
+            tl := HorizontalLayout {
+                padding-left: 20px; padding-right: 12px; spacing: 16px;
+                Label { text: root.toast; color: Theme.base; font-weight: 640; min-width: 0; }
+                if root.toast-action != "": VerticalLayout { alignment: center; Btn { small: true; primary: true; text: root.toast-action; clicked => { root.toast-clicked(); } } }
+                VerticalLayout { alignment: center; Rectangle {
+                    width: 34px; height: 34px; border-radius: 4px;
+                    background: x.has-hover ? Theme.base.with-alpha(0.12) : transparent;
+                    accessible-role: button; accessible-label: "Fermer le message";
+                    Path { width: 11px; height: 11px; viewbox-width: 10; viewbox-height: 10; stroke: Theme.base; stroke-width: 2px; commands: "M 0 0 L 10 10 M 10 0 L 0 10"; }
+                    x := TouchArea { mouse-cursor: pointer; clicked => { root.toast-closed(); } }
+                } }
+            }
+        }
+    }
+}
